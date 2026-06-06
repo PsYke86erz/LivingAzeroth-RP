@@ -1,0 +1,171 @@
+-- LA_Core.lua
+-- Herzstück: Defaults, DB-Aufbau, Tick-Scheduler.
+-- Statt OnUpdate+elapsed (siehe Konzept-TXT) nutzen wir C_Timer.NewTicker.
+-- Gründe: kein Frame-Gerechne, kein Akkumulator-Drift, lesbarer.
+
+local ADDON, ns = ...
+
+----------------------------------------------------------------------
+-- DEFAULTS
+----------------------------------------------------------------------
+-- Decay = Punkte pro SEKUNDE. Bewusst zahm gehalten.
+-- Konzept-TXT hatte 0.08/s = Balken leer in ~20 min. Das nervt nur.
+-- Hier: ~2h aktives Spiel bis leer. Im Config hochdrehbar.
+ns.defaults = {
+    config = {
+        -- Bedürfnis-Decay pro Sekunde
+        hungerDecay   = 0.015,
+        thirstDecay   = 0.020,   -- Durst geht etwas schneller, soll spürbar sein
+        fatigueDecay  = 0.010,
+        -- Müdigkeits-Regeneration pro Sekunde in Ruhezonen (Taverne/Stadt)
+        fatigueRegenTavern  = 0.15,
+        -- Magen-Verdauung pro Long-Tick (60s)
+        digestFood    = 4,
+        digestDrink   = 7,
+        -- Moral
+        moralDecay    = 0.5,     -- pro Long-Tick, ganz langsam
+        moralLevelUp  = 8,       -- Bonus bei Stufenaufstieg
+        -- Stress
+        stressCombat  = 3,       -- pro Kampfeintritt
+        stressDeath   = 25,      -- beim Sterben
+        stressDecay   = 1.5,     -- pro Long-Tick
+        -- Abhängigkeit: baut sich NICHT sofort auf. Erst muss man sich über viele
+        -- Konsume "gewöhnen" (Exposition), danach wächst die Sucht nur zufällig.
+        depBuild        = 4,     -- Sucht-Zuwachs, WENN es zufällig anschlägt
+        depDecay        = 2,     -- Sucht-Abbau pro Long-Tick
+        depCleanse      = 5,     -- Sucht-Abbau durch normales Essen
+        depThreshold    = 25,    -- so viele Konsume, bevor Sucht überhaupt beginnen kann
+        depChance       = 0.12,  -- Chance pro Konsum (nach der Schwelle), dass Sucht wächst
+        depExposureDecay= 0.5,   -- Gewöhnung lässt nach, wenn man pausiert (pro Long-Tick)
+        -- Moral-Quellen
+        moralCityMalus  = 0.4,   -- pro Long-Tick in einer Hauptstadt (Lärm/Enge)
+        moralEmoteBonus = 1,     -- pro fröhlichem Emote (Tanz/Jubel...), gedrosselt
+        -- Tag/Nacht (Serverzeit)
+        nightFatigue    = 0.25,  -- zusätzliche Müdigkeit pro Core-Tick nachts (wenn wach)
+        nightTempDrop   = 3,     -- gefühlte Temperatur nachts (Grad kälter)
+        -- Körpergewicht (RP-Gimmick, kg)
+        weightStart     = 72,
+        weightMin       = 45,
+        weightMax       = 160,
+        weightFoodGain  = 0.02,  -- kg pro Sättigungspunkt einer Mahlzeit
+        weightSugarFactor = 1.8, -- Süsses setzt stärker an
+        weightMoveBurn  = 0.006, -- kg pro Core-Tick in Bewegung
+        weightUnder     = 60,    -- Schwellen für die Kategorie
+        weightOver      = 88,
+        weightObese     = 105,
+        -- Offline-Decay: Faktor auf normalen Decay (0 = aus, 1 = voll)
+        offlineFactor = 0.35,
+        offlineCapHours = 8,     -- länger offline wird nicht weiter bestraft
+
+        -- Schalter
+        emotesEnabled   = true,
+        socialEnabled   = true,
+        soundEnabled    = false, -- dezenter Sound bei kritisch, default aus
+        tooltipInfo     = true,  -- Sättigungs-Info in Item-Tooltips
+
+        -- UI
+        locked      = false,
+        hudScale    = 1.0,
+        hudPoint    = { "CENTER", 0, 200 },   -- relativ zu UIParent
+        minimapAngle = 215,                    -- Grad auf der Minimap
+        minimapHide  = false,
+    },
+}
+
+-- Char-spezifischer Laufzeit-Zustand (Default-Werte bei Erststart).
+ns.stateDefaults = {
+    hunger      = 100,
+    thirst      = 100,
+    fatigue     = 100,
+    morale      = 50,
+    stress      = 0,
+    temp        = 0,
+    weight      = 72,
+    stomachFood = 0,
+    stomachDrink= 0,
+    presence    = "Wanderer",
+    lastUpdate  = nil,
+    dependencies= {},   -- [MANA|ALKOHOL|KOFFEIN|ZUCKER] = Sucht-Level 0-100
+    depExposure = {},   -- [Typ] = versteckter Gewöhnungs-Zähler
+    activeBuffs = {},   -- [buffKey] = expireTimestamp
+}
+
+----------------------------------------------------------------------
+-- DB-INIT
+----------------------------------------------------------------------
+local function copyDefaults(src, dst)
+    for k, v in pairs(src) do
+        if type(v) == "table" then
+            if type(dst[k]) ~= "table" then dst[k] = {} end
+            copyDefaults(v, dst[k])
+        elseif dst[k] == nil then
+            dst[k] = v
+        end
+    end
+end
+
+function ns:InitDB()
+    LivingAzerothDB = LivingAzerothDB or {}
+    copyDefaults(ns.defaults, LivingAzerothDB)
+    self.cfg = LivingAzerothDB.config
+
+    LivingAzerothCharDB = LivingAzerothCharDB or {}
+    LivingAzerothCharDB.state = LivingAzerothCharDB.state or {}
+    copyDefaults(ns.stateDefaults, LivingAzerothCharDB.state)
+    self.state = LivingAzerothCharDB.state
+end
+
+----------------------------------------------------------------------
+-- OFFLINE-DECAY
+-- Holt nach, was während Logout/Reload an Decay angefallen wäre - gedämpft.
+----------------------------------------------------------------------
+function ns:ApplyOfflineDecay()
+    local s, c = self.state, self.cfg
+    if not s.lastUpdate then s.lastUpdate = time(); return end
+
+    local elapsed = time() - s.lastUpdate
+    if elapsed <= 0 then s.lastUpdate = time(); return end
+
+    -- Cap, damit man nach Urlaub nicht sofort verhungert.
+    elapsed = math.min(elapsed, c.offlineCapHours * 3600)
+    local f = c.offlineFactor
+
+    s.hunger  = ns.Clamp(s.hunger  - c.hungerDecay  * elapsed * f, 0, 100)
+    s.thirst  = ns.Clamp(s.thirst  - c.thirstDecay  * elapsed * f, 0, 100)
+    -- Ausloggen = schlafen: Müdigkeit erholt sich (nicht sinken!).
+    s.fatigue = ns.Clamp(s.fatigue + c.fatigueRegenTavern * elapsed * f, 0, 100)
+    s.lastUpdate = time()
+end
+
+----------------------------------------------------------------------
+-- TICK-SCHEDULER
+-- Module registrieren Callbacks; Core feuert sie im Takt.
+----------------------------------------------------------------------
+ns.coreTickCallbacks = {}
+ns.longTickCallbacks = {}
+
+function ns:OnCoreTick(fn) table.insert(self.coreTickCallbacks, fn) end
+function ns:OnLongTick(fn) table.insert(self.longTickCallbacks, fn) end
+
+local CORE_INTERVAL = 5
+local LONG_INTERVAL = 60
+
+function ns:StartTicks()
+    if self._ticksRunning then return end
+    self._ticksRunning = true
+
+    C_Timer.NewTicker(CORE_INTERVAL, function()
+        for _, fn in ipairs(ns.coreTickCallbacks) do
+            local ok, err = pcall(fn, CORE_INTERVAL)
+            if not ok then ns.Print("|cffff5555Tick-Fehler:|r " .. tostring(err)) end
+        end
+        ns.state.lastUpdate = time()
+    end)
+
+    C_Timer.NewTicker(LONG_INTERVAL, function()
+        for _, fn in ipairs(ns.longTickCallbacks) do
+            local ok, err = pcall(fn, LONG_INTERVAL)
+            if not ok then ns.Print("|cffff5555LongTick-Fehler:|r " .. tostring(err)) end
+        end
+    end)
+end

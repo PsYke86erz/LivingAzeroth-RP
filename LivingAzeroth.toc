@@ -1,0 +1,31 @@
+## Interface: 11508, 20505
+## Title: Living Azeroth
+## Notes: Immersives Hunger-/Durst-/Müdigkeits-, RP-, Klima-, Gewichts- und Sozial-Framework (Classic Era 1.15 & TBC 2.5.5)
+## Author: dein Name hier
+## Version: 0.11.0
+## SavedVariables: LivingAzerothDB
+## SavedVariablesPerCharacter: LivingAzerothCharDB
+## X-Category: Roleplay
+
+# Lade-Reihenfolge: Locale -> Util -> Core -> Data -> Systeme -> UI -> Events
+Core\LA_Locale.lua
+Core\LA_Util.lua
+Core\LA_Core.lua
+Data\LA_Consumables.lua
+Systems\LA_Needs.lua
+Systems\LA_Effects.lua
+Systems\LA_Social.lua
+Systems\LA_Stress.lua
+Systems\LA_Dependency.lua
+Systems\LA_Buffs.lua
+Systems\LA_TimeOfDay.lua
+Systems\LA_Climate.lua
+Systems\LA_Mood.lua
+Systems\LA_Weight.lua
+Systems\LA_Chronicle.lua
+UI\LA_HUD.lua
+UI\LA_Minimap.lua
+UI\LA_Tooltip.lua
+UI\LA_Logbook.lua
+UI\LA_Config.lua
+Core\LA_Events.lua
