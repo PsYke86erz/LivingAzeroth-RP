@@ -37,18 +37,24 @@ local function makeIcon(parent, def, index)
     cell:SetPoint("LEFT", parent, "LEFT", 8 + (index-1) * (ICON_SIZE + PADDING), 6)
     cell:EnableMouse(false)
 
+    -- farbiger Zustands-Schein (DAS Glimmern): hinten, ADD, klar sichtbar ohne HUD-Hintergrund
+    local glow = cell:CreateTexture(nil, "BACKGROUND", nil, -2)
+    glow:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
+    glow:SetBlendMode("ADD")
+    glow:SetSize(46, 46)
+    glow:SetPoint("CENTER", 0, 1)
+
+    -- dunkler runder Knopf-Hintergrund (Minimap-Look)
+    local bg = cell:CreateTexture(nil, "BACKGROUND", nil, -1)
+    bg:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+    bg:SetSize(20, 20)
+    bg:SetPoint("CENTER", 0, 1)
+
     local icon = cell:CreateTexture(nil, "ARTWORK")
-    icon:SetSize(ICON_SIZE, ICON_SIZE)
-    icon:SetPoint("TOP")
+    icon:SetSize(19, 19)
+    icon:SetPoint("CENTER", 0, 1)
     icon:SetTexture(def.tex)
     icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-
-    -- runder dunkler Hintergrund als "Rand"
-    local ring = cell:CreateTexture(nil, "BACKGROUND")
-    ring:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
-    ring:SetSize(ICON_SIZE + 4, ICON_SIZE + 4)
-    ring:SetPoint("CENTER", icon, "CENTER")
-    ring:SetVertexColor(0, 0, 0, 0.9)
 
     -- Icon rund maskieren (kreisrund statt eckig), falls API verfügbar
     if cell.CreateMaskTexture then
@@ -59,15 +65,21 @@ local function makeIcon(parent, def, index)
         icon:AddMaskTexture(mask)
     end
 
+    -- Minimap-typischer Metallrand drüber (gleiche Geometrie wie die Minimap-Knöpfe)
+    local border = cell:CreateTexture(nil, "OVERLAY")
+    border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+    border:SetSize(53, 53)
+    border:SetPoint("CENTER", bg, "CENTER", 11, -12)
+
     local val = cell:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    val:SetPoint("TOP", icon, "BOTTOM", 0, -1)
+    val:SetPoint("TOP", icon, "BOTTOM", 0, -4)
 
     local ag = icon:CreateAnimationGroup()
     ag:SetLooping("BOUNCE")
     local a = ag:CreateAnimation("Alpha")
     a:SetFromAlpha(1.0); a:SetToAlpha(0.3); a:SetDuration(0.7); a:SetSmoothing("IN_OUT")
 
-    icons[def.key] = { icon = icon, val = val, pulse = ag, def = def }
+    icons[def.key] = { icon = icon, val = val, pulse = ag, def = def, glow = glow, glowPhase = math.random() * 6.2832 }
 end
 
 ----------------------------------------------------------------------
@@ -79,6 +91,15 @@ local function getBuffIcon(i)
     f:SetSize(22, 22)
     f:SetPoint("LEFT", buffContainer, "LEFT", (i-1) * 26, 0)
     f:EnableMouse(true)
+
+    -- farbiger Zustands-Ring: schädlich = rot, hilfreich = warm/grün (in RefreshBuffs gesetzt)
+    local ring = f:CreateTexture(nil, "BACKGROUND", nil, -1)
+    ring:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
+    ring:SetBlendMode("ADD")
+    ring:SetSize(34, 34)
+    ring:SetPoint("CENTER")
+    ring:SetAlpha(0.6)
+    f.ring = ring
 
     local t = f:CreateTexture(nil, "ARTWORK")
     t:SetAllPoints(true)
@@ -130,16 +151,7 @@ function ns:BuildHUD()
     hud:EnableMouse(true)
     hud:RegisterForDrag("LeftButton")
 
-    if hud.SetBackdrop then
-        hud:SetBackdrop({
-            bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
-            edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-            tile = true, tileSize = 16, edgeSize = 12,
-            insets = { left = 3, right = 3, top = 3, bottom = 3 },
-        })
-        hud:SetBackdropColor(0, 0, 0, 0.5)
-        hud:SetBackdropBorderColor(0.4, 0.4, 0.4, 0.8)
-    end
+    -- Kein Hintergrund/Rahmen mehr: die Symbole stehen frei wie Minimap-Knöpfe.
 
     for i, def in ipairs(ICON_DEFS) do makeIcon(hud, def, i) end
 
@@ -155,7 +167,13 @@ function ns:BuildHUD()
         ns.cfg.hudPoint = { point, x, y }
     end)
 
+    -- Rechtsklick aufs HUD öffnet die Konfiguration (ersetzt den entfernten LA-Button).
+    hud:SetScript("OnMouseUp", function(_, button)
+        if button == "RightButton" and ns.ToggleConfig then ns:ToggleConfig() end
+    end)
+
     hud:SetScript("OnEnter", function(self)
+        if ns.SetHUDValuesShown then ns:SetHUDValuesShown(true) end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:AddLine("|cff66ccffLiving Azeroth|r")
         local s = ns.state
@@ -180,9 +198,20 @@ function ns:BuildHUD()
         GameTooltip:AddLine(ns.cfg.locked and "|cffff5555Gesperrt|r" or "Ziehen zum Verschieben", 0.6, 0.6, 0.6)
         GameTooltip:Show()
     end)
-    hud:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    hud:SetScript("OnLeave", function()
+        GameTooltip:Hide()
+        if ns.SetHUDValuesShown then ns:SetHUDValuesShown(false) end
+    end)
 
     ns:ApplyHUDLayout()
+    if ns.SetHUDValuesShown then ns:SetHUDValuesShown(false) end  -- Zahlen aus; Glimmer-Ringe zeigen den Zustand
+end
+
+-- Zahlen nur beim Hovern zeigen; die Icons + farbigen Ringe bleiben immer sichtbar.
+function ns:SetHUDValuesShown(show)
+    for _, entry in pairs(icons) do
+        if entry.val then entry.val:SetAlpha(show and 1 or 0) end
+    end
 end
 
 function ns:ApplyHUDLayout()
@@ -196,31 +225,71 @@ end
 ----------------------------------------------------------------------
 -- Icons aktualisieren
 ----------------------------------------------------------------------
-local function refreshNeedIcon(entry, rawValue)
+-- Sanfte Anzeige: jeder Wert hat ein Ziel (target) und einen angezeigten Wert
+-- (display), der dem Ziel weich folgt. So tickt alles hoch/runter wie eine
+-- ruhige Bewegung, statt schlagartig umzuspringen.
+local DISPLAY_SPEED = 16   -- Anzeige-Punkte pro Sekunde
+
+local function renderNeed(entry)
     local def = entry.def
-    local healthVal = def.invert and (100 - rawValue) or rawValue
-    local bright = 0.4 + 0.6 * (healthVal / 100)
+    local v = entry.display or 0
+    local healthVal = def.invert and (100 - v) or v
+    local cv = ns.Clamp(healthVal, 0, 100)        -- fuer Farbe/Helligkeit (Moral kann negativ sein)
+    local bright = 0.4 + 0.6 * (cv / 100)
     entry.icon:SetVertexColor(bright, bright, bright)
-    entry.val:SetText(ns.Round(rawValue))
-    entry.val:SetTextColor(ns.NeedColor(healthVal))
-    if healthVal < 25 then
+    entry.val:SetText(ns.Round(v))                -- echter Wert (Moral -100..100)
+    entry.val:SetTextColor(ns.NeedColor(cv))
+    if entry.glow then
+        local r, g, b = ns.NeedColor(cv)
+        entry.glow:SetVertexColor(r, g, b)
+        entry.glow:SetAlpha(0.42 + 0.35 * (1 - cv / 100))   -- Zustands-Ring, kritisch -> kraeftiger
+    end
+    if cv < 25 then
         if not entry.pulse:IsPlaying() then entry.pulse:Play() end
     else
         if entry.pulse:IsPlaying() then entry.pulse:Stop(); entry.icon:SetAlpha(1) end
     end
 end
 
-local function refreshTempIcon(entry)
+local function renderTemp(entry)
     if not ns.GetClimateStage then return end
-    local _, col, feels = ns:GetClimateStage()
-    entry.icon:SetTexture(feels <= 0 and TEX_COLD or TEX_HOT)
+    local _, col = ns:GetClimateStage()
+    local shown = entry.display or 0   -- bereits in Anzeige-Skala (feels * TEMP_SCALE)
+    entry.icon:SetTexture(shown <= 0 and TEX_COLD or TEX_HOT)
     entry.icon:SetVertexColor(col[1], col[2], col[3])
-    entry.val:SetText(string.format("%+d", ns.Round(feels)))
-    entry.val:SetTextColor(col[1], col[2], col[3])
-    if feels <= -2 or feels >= 2 then
+    entry.val:SetText("")                          -- keine Zahl, nur Farbe
+    if entry.glow then
+        entry.glow:SetVertexColor(col[1], col[2], col[3])
+        entry.glow:SetAlpha(0.52)
+    end
+    local extreme = (ns.IsFreezing and ns:IsFreezing()) or (ns.IsOverheated and ns:IsOverheated())
+    if extreme then
         if not entry.pulse:IsPlaying() then entry.pulse:Play() end
     else
         if entry.pulse:IsPlaying() then entry.pulse:Stop(); entry.icon:SetAlpha(1) end
+    end
+end
+
+-- Pro Frame: jeden Anzeigewert ein Stueck Richtung Ziel bewegen, dann zeichnen.
+local function animateHUD(self, elapsed)
+    self._t = (self._t or 0) + (elapsed or 0)
+    local t = self._t
+    for _, entry in pairs(icons) do
+        local target = entry.target or 0
+        local disp = entry.display
+        if disp == nil then disp = target end
+        if disp ~= target then
+            local step = DISPLAY_SPEED * (elapsed or 0.03)
+            if disp < target then disp = math.min(target, disp + step)
+            else disp = math.max(target, disp - step) end
+        end
+        entry.display = disp
+        if entry.def.special == "climate" then renderTemp(entry) else renderNeed(entry) end
+        -- Leichtes Glimmern: die zustandsgefärbte Ring-Helligkeit pulsiert sanft.
+        if entry.glow then
+            local shimmer = 0.80 + 0.20 * math.sin(t * 1.5 + (entry.glowPhase or 0))
+            entry.glow:SetAlpha(entry.glow:GetAlpha() * shimmer)
+        end
     end
 end
 
@@ -228,12 +297,18 @@ function ns:RefreshNeedsUI()
     if not hud then return end
     local s = ns.state
     local map = { hunger=s.hunger, thirst=s.thirst, fatigue=s.fatigue, stress=s.stress, morale=s.morale }
+    -- Nur die ZIELE setzen - das sanfte Nachziehen macht animateHUD (OnUpdate).
     for key, entry in pairs(icons) do
         if entry.def.special == "climate" then
-            refreshTempIcon(entry)
+            entry.target = (s.temp or 0) * (ns.TEMP_SCALE or 10)
         else
-            refreshNeedIcon(entry, map[key] or 0)
+            entry.target = map[key] or 0
         end
+        if entry.display == nil then entry.display = entry.target end
+    end
+    if not hud._animating then
+        hud._animating = true
+        hud:HookScript("OnUpdate", animateHUD)
     end
     ns:RefreshBuffs()
     if ns.UpdateEffects then ns:UpdateEffects() end
@@ -247,13 +322,20 @@ local function fmtTime(sec)
 end
 
 function ns:RefreshBuffs()
-    if not buffContainer or not ns.GetActiveBuffs then return end
-    local list = ns:GetActiveBuffs()
+    if not buffContainer then return end
+    -- Effekt-Reihe = RP-Buffs (gut/schlecht) + aktive Krankheiten (schlecht).
+    local list = {}
+    if ns.GetActiveBuffs then for _, b in ipairs(ns:GetActiveBuffs()) do list[#list+1] = b end end
+    if ns.GetActiveDiseases then for _, d in ipairs(ns:GetActiveDiseases()) do list[#list+1] = d end end
     for i, buff in ipairs(list) do
         local f = getBuffIcon(i)
         f.buff = buff
         f.tex:SetTexture(buff.icon)
-        f.cd:SetText(fmtTime(buff.remaining))
+        f.cd:SetText(buff.remaining and fmtTime(buff.remaining) or "")
+        if f.ring then
+            if buff.bad then f.ring:SetVertexColor(0.95, 0.25, 0.20)   -- schädlich = rot
+            else            f.ring:SetVertexColor(0.45, 0.95, 0.45) end -- hilfreich = warm/grün
+        end
         f:Show()
     end
     for i = #list + 1, #buffPool do buffPool[i]:Hide() end

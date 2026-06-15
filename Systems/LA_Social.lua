@@ -20,10 +20,15 @@ ns.nearby = {}   -- [spielername] = { time, morale, presence }
 -- PRESENCE-TYPE: ableitbar aus Moral, Basis-Archetyp wählbar
 ----------------------------------------------------------------------
 local MORALE_WORDS = {
-    {75, ns.L.MOR_RADIANT},
-    {50, ns.L.MOR_COMPOSED},
-    {25, ns.L.MOR_SHAKEN},
-    {0,  ns.L.MOR_DESPAIR},
+    { 80, ns.L.MOR_EUPHORIC},   -- ueberschwaenglich
+    { 55, ns.L.MOR_RADIANT},    -- strahlend
+    { 30, ns.L.MOR_CHEERFUL},   -- heiter
+    { 10, ns.L.MOR_COMPOSED},   -- gefasst
+    {-10, ns.L.MOR_SETTLED},    -- gleichmuetig (um null)
+    {-35, ns.L.MOR_DOWNCAST},   -- bedrueckt
+    {-55, ns.L.MOR_SHAKEN},     -- angeschlagen
+    {-75, ns.L.MOR_DESPAIR},    -- verzweifelt
+    {-100,ns.L.MOR_BROKEN},     -- gebrochen
 }
 
 function ns:GetMoraleWord()
@@ -31,7 +36,7 @@ function ns:GetMoraleWord()
     for _, def in ipairs(MORALE_WORDS) do
         if m >= def[1] then return def[2] end
     end
-    return ns.L.MOR_DESPAIR
+    return ns.L.MOR_BROKEN
 end
 
 local VALID_PRESENCE = {
@@ -55,9 +60,17 @@ local function broadcast()
     if not ns.cfg.socialEnabled then return end
     local _, condWord = ns:GetCondition()
     local flags = ns:GetStatusFlags()
-    -- Format: HB ^ version ^ presence ^ verfassung ^ flags
-    local msg = string.format("HB^%s^%s^%s^%s",
-        ns.version, ns.state.presence, condWord, flags ~= "" and flags or "-")
+    local statur = (ns.GetStature and ns:GetStature()) or "-"
+    local pers = (ns.GetPersonalityWord and ns:GetPersonalityWord()) or "-"
+    local sick = "-"
+    if ns.GetDiseaseNames then
+        local dn = ns:GetDiseaseNames()
+        if #dn > 0 then sick = table.concat(dn, ",") end
+    end
+    -- Format: HB ^ version ^ presence ^ verfassung ^ flags ^ statur ^ wesen ^ krankheiten
+    local msg = string.format("HB^%s^%s^%s^%s^%s^%s^%s",
+        ns.version, ns.state.presence, condWord, flags ~= "" and flags or "-",
+        statur, pers, sick)
     C_ChatInfo.SendAddonMessage(ns.prefix, msg, "YELL")
 end
 
@@ -69,18 +82,24 @@ function ns:HandleAddonMessage(prefix, msg, channel, sender)
     local shortSender = sender and sender:match("^[^-]+") or sender
     if shortSender == me then return end
 
-    local tag, ver, presence, condWord, flags = strsplit("^", msg)
+    local tag, ver, presence, condWord, flags, statur, pers, sick = strsplit("^", msg)
     if tag == "HB" then
         ns.nearby[shortSender] = {
             time = time(),
             presence = presence or "?",
             condition = condWord or "?",
             flags = (flags and flags ~= "-") and flags or nil,
+            stature = (statur and statur ~= "-") and statur or nil,
+            personality = (pers and pers ~= "-") and pers or nil,
+            diseases = (sick and sick ~= "-") and sick or nil,
         }
     elseif tag == "COMMEND" then
         -- jemand hat MIR Anerkennung geschickt
-        ns.state.morale = ns.Clamp(ns.state.morale + 5, 0, 100)
-        ns.Print(("|cff66ff66%s schenkt dir Anerkennung.|r (+5 Moral)"):format(shortSender))
+        ns.state.morale = ns.Clamp(ns.state.morale + 5, -100, 100)
+        ns.Print(ns.L.MSG_COMMEND_RECV:format(shortSender))
+        if ns.OnCommendFrom then ns:OnCommendFrom(shortSender) end
+        if ns.BumpTrait then ns:BumpTrait("social") end
+        if ns.NarrativeEvent then ns:NarrativeEvent("COMMEND", { name = shortSender }) end
     end
 end
 
@@ -94,6 +113,8 @@ function ns:GetNearby()
             table.insert(list, {
                 name = name, presence = data.presence,
                 condition = data.condition, flags = data.flags,
+                stature = data.stature, personality = data.personality,
+                diseases = data.diseases,
             })
         end
     end
@@ -123,6 +144,11 @@ function ns:Commend(target)
     end
     C_ChatInfo.SendAddonMessage(ns.prefix, "COMMEND^", "WHISPER", target)
     ns.Print("Du schenkst " .. target .. " Anerkennung.")
+    if ns.BumpTrait then ns:BumpTrait("given") end
+    -- Großzügige freuen sich am Geben selbst.
+    if ns.HasTrait and ns:HasTrait("GENEROUS") then
+        ns.state.morale = ns.Clamp(ns.state.morale + 2, -100, 100)
+    end
 end
 
 ----------------------------------------------------------------------
@@ -134,7 +160,7 @@ function ns:OnSharedMeal(itemName, kind)
     if #list == 0 then return end
     if not ns.Ready("sharedmeal", 120) then return end
 
-    ns.state.morale = ns.Clamp(ns.state.morale + 2, 0, 100)
+    ns.state.morale = ns.Clamp(ns.state.morale + 2, -100, 100)
     local who = list[1].name
     if #list > 1 then who = who .. " und " .. (#list - 1) .. " weiteren" end
     ns.Print(("Eine geteilte Mahlzeit mit %s wärmt das Gemüt. (+2 Moral)"):format(who))

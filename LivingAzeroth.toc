@@ -1,8 +1,8 @@
 ## Interface: 11508, 20505
 ## Title: Living Azeroth
-## Notes: Immersives Hunger-/Durst-/Müdigkeits-, RP-, Klima-, Gewichts- und Sozial-Framework (Classic Era 1.15 & TBC 2.5.5)
-## Author: dein Name hier
-## Version: 0.11.0
+## Notes: Immersives RP-Framework: Hunger/Durst/Müdigkeit, Körper & Statur, Krankheiten, Klima, Persönlichkeit, Chronik (Classic Era 1.15 & TBC 2.5.5)
+## Author: PsYke86
+## Version: 0.60.0
 ## SavedVariables: LivingAzerothDB
 ## SavedVariablesPerCharacter: LivingAzerothCharDB
 ## X-Category: Roleplay
@@ -11,7 +11,10 @@
 Core\LA_Locale.lua
 Core\LA_Util.lua
 Core\LA_Core.lua
+Data\LA_ItemDB.lua
 Data\LA_Consumables.lua
+Data\LA_NarrativeText.lua
+Data\LA_CreatureInfo.lua
 Systems\LA_Needs.lua
 Systems\LA_Effects.lua
 Systems\LA_Social.lua
@@ -22,10 +25,29 @@ Systems\LA_TimeOfDay.lua
 Systems\LA_Climate.lua
 Systems\LA_Mood.lua
 Systems\LA_Weight.lua
+Systems\LA_Disease.lua
 Systems\LA_Chronicle.lua
+Systems\LA_Traits.lua
+Systems\LA_Relations.lua
+Systems\LA_Narrative.lua
+Systems\LA_Memory.lua
+Systems\LA_Bestiary.lua
+Systems\LA_Bestiary_Extra.lua
+Systems\LA_Bestiary_Lex.lua
+Systems\LA_Bestiary_Factions.lua
+Systems\LA_Bestiary_Bosses.lua
+Systems\LA_Bestiary_Named.lua
+Systems\LA_Bestiary_Named2.lua
+Systems\LA_Bestiary_Named3.lua
+Systems\LA_Bestiary_Critters.lua
+Systems\LA_Bestiary_Named4.lua
 UI\LA_HUD.lua
 UI\LA_Minimap.lua
 UI\LA_Tooltip.lua
+UI\LA_Setup.lua
 UI\LA_Logbook.lua
+UI\LA_Diary.lua
+UI\LA_Update.lua
 UI\LA_Config.lua
+UI\LA_Bestiarium.lua
 Core\LA_Events.lua

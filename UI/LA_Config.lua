@@ -139,6 +139,10 @@ local function handleSlash(msg)
         ns.Print(("Hunger %d | Durst %d | Müdigkeit %d | Moral %d (%s)")
             :format(ns.Round(s.hunger), ns.Round(s.thirst), ns.Round(s.fatigue),
                     ns.Round(s.morale), ns:GetMoraleWord()))
+    elseif cmd == "wesen" or cmd == "traits" then
+        if ns.ToggleTraitsWindow then ns:ToggleTraitsWindow() end
+    elseif cmd == "tagebuch" or cmd == "diary" or cmd == "buch" then
+        ns:ToggleDiary()
     elseif cmd == "chronik" or cmd == "chronicle" then
         if ns.PrintChronicle then ns:PrintChronicle() end
     elseif cmd == "fill" then
@@ -147,8 +151,15 @@ local function handleSlash(msg)
         s.hunger, s.thirst, s.fatigue = 100, 100, 100
         ns:RefreshNeedsUI()
         ns.Print("Bedürfnisse aufgefüllt (Debug).")
+    elseif cmd == "bestiarium" or cmd == "bestiary" or cmd == "wesenbuch" then
+        if rest == "reveal" or rest == "all" or rest == "test" then
+            if ns.BestiaryRevealAll then ns:BestiaryRevealAll() end
+        elseif rest == "reset" or rest == "wipe" or rest == "leeren" then
+            if ns.BestiaryReset then ns:BestiaryReset() end
+        end
+        if ns.ToggleBestiary then ns:ToggleBestiary() end
     else
-        ns.Print("Befehle: menu, show/hide, lock, unlock, reset, minimap, effects, emotes, presence <typ>, commend <name>, who, status, chronik, fill")
+        ns.Print("Befehle: menu, tagebuch, bestiarium [reset], show/hide, lock, unlock, reset, minimap, effects, emotes, presence <typ>, commend <name>, who, status, chronik, fill")
     end
 end
 

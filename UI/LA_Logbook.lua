@@ -1,104 +1,131 @@
 -- LA_Logbook.lua
--- Das "Menü" hinterm Minimap-Button: zeigt Chronik (Statistik + Titel),
--- das aktuelle Körpergewicht samt Kategorie und das Ereignis-Logbuch.
--- Bewusst nur hier - nicht im HUD - damit das Spielbild schlank bleibt.
+-- Das Menü hinterm Minimap-Button: Charakter (Titel, Statur, Größe, Gewicht),
+-- Ernährung, Aktivität, Verfassung und das Ereignis-Logbuch mit Tag-Nummern.
+-- Behoben: Drag/Schliessen/Position, und Texte werden nicht mehr abgeschnitten
+-- (genug Breite, Zeilenumbruch, ausreichende Höhe je Abschnitt).
 
 local ADDON, ns = ...
 local L = ns.L
 
-local frame, fs = nil, {}
+local frame, S = nil, {}
+local W = 420                 -- Fensterbreite
+local TXTW = W - 48           -- Textbreite mit Rand
 
-local function line(parent, font, x, y, w)
-    local t = parent:CreateFontString(nil, "OVERLAY", font or "GameFontHighlight")
-    t:SetPoint("TOPLEFT", x, y)
-    t:SetJustifyH("LEFT")
-    if w then t:SetWidth(w) end
-    return t
+local function header(parent, key, y)
+    local h = parent:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    h:SetPoint("TOPLEFT", 18, y)
+    h:SetText(L[key]); h:SetTextColor(1, 0.82, 0.2)
+    return h
 end
 
-local function edge(parent, side)
-    local t = parent:CreateTexture(nil, "BORDER")
-    t:SetColorTexture(0.45, 0.4, 0.3, 0.8)
-    if side == "T" then t:SetPoint("TOPLEFT"); t:SetPoint("TOPRIGHT"); t:SetHeight(1)
-    elseif side == "B" then t:SetPoint("BOTTOMLEFT"); t:SetPoint("BOTTOMRIGHT"); t:SetHeight(1)
-    elseif side == "L" then t:SetPoint("TOPLEFT"); t:SetPoint("BOTTOMLEFT"); t:SetWidth(1)
-    else t:SetPoint("TOPRIGHT"); t:SetPoint("BOTTOMRIGHT"); t:SetWidth(1) end
+local function body(parent, y, h)
+    local t = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    t:SetPoint("TOPLEFT", 24, y)
+    t:SetWidth(TXTW); t:SetJustifyH("LEFT"); t:SetJustifyV("TOP")
+    t:SetWordWrap(true)
+    if h then t:SetHeight(h) end
+    return t
 end
 
 local function build()
     if frame then return frame end
-
     frame = CreateFrame("Frame", "LivingAzeroth_Logbook", UIParent)
-    frame:SetSize(340, 440)
-    frame:SetPoint("CENTER")
+    frame:SetSize(W, 620)
     frame:SetFrameStrata("DIALOG")
-    frame:SetMovable(true)
-    frame:EnableMouse(true)
-    frame:RegisterForDrag("LeftButton")
-    frame:SetScript("OnDragStart", frame.StartMoving)
-    frame:SetScript("OnDragStop", frame.StopMoving)
-    frame:SetClampedToScreen(true)
-    frame:Hide()
+    frame:SetMovable(true); frame:EnableMouse(true); frame:RegisterForDrag("LeftButton")
+    frame:SetClampedToScreen(true); frame:Hide()
 
-    local bg = frame:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints()
-    bg:SetColorTexture(0.05, 0.05, 0.07, 0.93)
-    for _, s in ipairs({ "T", "B", "L", "R" }) do edge(frame, s) end
+    local pos = LivingAzerothDB and LivingAzerothDB.logbookPos
+    if pos and pos.point then
+        frame:SetPoint(pos.point, UIParent, pos.point, pos.x or 0, pos.y or 0)
+    else
+        frame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+    end
+
+    frame:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    frame:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        local point, _, _, x, y = self:GetPoint()
+        if LivingAzerothDB then LivingAzerothDB.logbookPos = { point = point, x = x, y = y } end
+    end)
+
+    local bg = frame:CreateTexture(nil, "BACKGROUND"); bg:SetAllPoints(); bg:SetColorTexture(0.05,0.05,0.07,0.94)
+    for _, s in ipairs({ {"TOPLEFT","TOPRIGHT",1},{"BOTTOMLEFT","BOTTOMRIGHT",1},{"TOPLEFT","BOTTOMLEFT",0},{"TOPRIGHT","BOTTOMRIGHT",0} }) do
+        local e = frame:CreateTexture(nil,"BORDER"); e:SetColorTexture(0.45,0.4,0.3,0.85)
+        e:SetPoint(s[1]); e:SetPoint(s[2]); if s[3]==1 then e:SetHeight(1) else e:SetWidth(1) end
+    end
 
     local title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    title:SetPoint("TOP", 0, -14)
-    title:SetText("Living Azeroth - " .. L.CHR_LOGBOOK)
+    title:SetPoint("TOP", 0, -14); title:SetText("Living Azeroth - " .. L.CHR_LOGBOOK)
 
     local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
-    close:SetPoint("TOPRIGHT", -4, -4)
+    close:SetPoint("TOPRIGHT", -3, -3)
     close:SetScript("OnClick", function() frame:Hide() end)
 
-    -- Chronik-Sektion
-    fs.titleHdr = line(frame, "GameFontNormal", 20, -48)
-    fs.title    = line(frame, "GameFontHighlightLarge", 20, -64, 300)
-    fs.stats1   = line(frame, "GameFontHighlight", 20, -92, 300)
-    fs.stats2   = line(frame, "GameFontHighlight", 20, -112, 300)
+    -- Tabs: Chronik / Handbuch
+    local chronik = CreateFrame("Frame", nil, frame); chronik:SetAllPoints(); S.chronik = chronik
+    local manual  = CreateFrame("Frame", nil, frame); manual:SetAllPoints(); manual:Hide(); S.manual = manual
+    local function showTab(which)
+        if which == "manual" then chronik:Hide(); manual:Show() else manual:Hide(); chronik:Show() end
+    end
+    frame.showTab = showTab
 
-    -- Gewicht-Sektion
-    fs.wgtHdr = line(frame, "GameFontNormal", 20, -146)
-    fs.wgt    = line(frame, "GameFontHighlightLarge", 20, -162, 300)
+    local tabC = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+    tabC:SetSize(110, 22); tabC:SetPoint("TOPLEFT", 16, -36); tabC:SetText(L.TAB_CHRONICLE)
+    tabC:SetScript("OnClick", function() showTab("chronik") end)
+    local tabM = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+    tabM:SetSize(110, 22); tabM:SetPoint("TOPLEFT", 132, -36); tabM:SetText(L.TAB_MANUAL)
+    tabM:SetScript("OnClick", function() showTab("manual") end)
+    local tabD = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+    tabD:SetSize(110, 22); tabD:SetPoint("TOPLEFT", 248, -36); tabD:SetText(L.TAB_DIARY)
+    tabD:SetScript("OnClick", function() frame:Hide(); ns:ToggleDiary() end)
 
-    -- History-Sektion
-    fs.histHdr = line(frame, "GameFontNormal", 20, -198)
-    fs.hist    = line(frame, "GameFontHighlight", 20, -218, 300)
-    fs.hist:SetJustifyV("TOP")
-    fs.hist:SetHeight(200)
+    local mtext = manual:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    mtext:SetPoint("TOPLEFT", 24, -68); mtext:SetWidth(TXTW)
+    mtext:SetJustifyH("LEFT"); mtext:SetJustifyV("TOP"); mtext:SetWordWrap(true)
+    mtext:SetText(L.MANUAL_TEXT)
 
+    -- Chronik-Abschnitte (im chronik-Container, unter den Tabs)
+    header(chronik, "CHR_SEC_CHAR", -64);  S.char = body(chronik, -82,  54)
+    header(chronik, "CHR_SEC_FOOD", -142); S.food = body(chronik, -160, 54)
+    header(chronik, "CHR_SEC_ACT",  -222); S.act  = body(chronik, -240, 54)
+    header(chronik, "CHR_SEC_COND", -302); S.cond = body(chronik, -320, 54)
+    header(chronik, "CHR_HISTORY",  -382); S.hist = body(chronik, -400, 176)
     return frame
 end
 
 function ns:RefreshLogbook()
     if not frame or not frame:IsShown() then return end
     local d = ns:GetChronicleData()
+    if not d then return end
 
-    fs.titleHdr:SetText(L.CHR_TITLE_LABEL)
-    fs.title:SetText(d and d.title or "-")
-    if d then
-        fs.stats1:SetText(("%s: %d   %s: %d   %s: %d"):format(L.CHR_DAYS, d.days, L.CHR_MEALS, d.meals, L.CHR_DRINKS, d.drinks))
-        fs.stats2:SetText(("%s: %d   %s: %s"):format(L.CHR_DEATHS, d.deaths, L.CHR_STREAK, d.streak))
-    end
+    S.char:SetText(("%s: %s\n%s: %s   %s: %d cm\n%s: %d kg  (%d - %d)"):format(
+        L.CHR_TITLE_LABEL, d.title, L.LBL_STATURE, d.stature, L.LBL_HEIGHT, d.height,
+        L.LBL_WEIGHT, d.weight, d.weightLow, d.weightHigh))
 
-    fs.wgtHdr:SetText(L.LBL_WEIGHT)
-    local cat, col = ns:GetWeightCategory()
-    fs.wgt:SetText(("%d kg  -  %s"):format(ns:GetWeight(), cat))
-    if col then fs.wgt:SetTextColor(col[1], col[2], col[3]) end
+    S.food:SetText(("%s: %d   %s: %d\n%s: %s\n%s: %s"):format(
+        L.CHR_MEALS, d.meals, L.CHR_DRINKS, d.drinks,
+        L.CHR_FAVFOOD, d.favFood, L.CHR_FAVDRINK, d.favDrink))
 
-    fs.histHdr:SetText(L.CHR_HISTORY)
+    S.act:SetText(("%s: %d   %s: %d km\n%s: %s\n%s: %s"):format(
+        L.CHR_DAYS, d.days, L.CHR_DISTANCE, d.distance,
+        L.CHR_STREAK, d.streak, L.CHR_PLAYED, d.played))
+
+    local diseaseLine = d.nowDiseases and ("\n" .. L.CHR_DISEASES .. ": " .. d.nowDiseases) or ""
+    S.cond:SetText(("%s: %s   %s: %s%s\n%s: %s   %s: %d   %s: %d"):format(
+        L.CHR_NOW, d.nowCond, L.LBL_TEMP, d.nowTemp, diseaseLine,
+        L.CHR_TOPCOND, d.topCond, L.CHR_STRESSMAX, d.stressMax, L.CHR_MORALEMIN, d.moraleMin))
+
     local h = ns:GetHistory()
     if #h == 0 then
-        fs.hist:SetText(L.CHR_NOEVENTS)
+        S.hist:SetText(L.CHR_NOEVENTS)
     else
         local lines = {}
         for i = 1, math.min(#h, 12) do
             local e = h[i]
-            lines[#lines + 1] = ("|cff999999%s|r  %s"):format(date("%d.%m. %H:%M", e.t), e.text)
+            lines[#lines+1] = ("|cffffd200%s %d|r  %s"):format(L.CHR_DAY, e.day or 1, e.text)
         end
-        fs.hist:SetText(table.concat(lines, "\n"))
+        S.hist:SetText(table.concat(lines, "\n"))
     end
 end
 
@@ -107,7 +134,7 @@ function ns:ToggleMenu()
     if frame:IsShown() then
         frame:Hide()
     else
-        frame:Show()
-        ns:RefreshLogbook()
+        if frame.showTab then frame.showTab("chronik") end
+        frame:Show(); ns:RefreshLogbook()
     end
 end

@@ -3,7 +3,9 @@
 
 local ADDON, ns = ...
 
-ns.version = "0.3.0"
+ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON, "Version"))
+          or (GetAddOnMetadata and GetAddOnMetadata(ADDON, "Version"))
+          or "0.12.0"
 ns.prefix  = "LivingAz"        -- Addon-Message-Prefix (max 16 Zeichen)
 
 -- Werte in [min,max] festnageln.
@@ -30,6 +32,7 @@ local GREEN  = {0.30, 0.80, 0.30}
 local YELLOW = {0.90, 0.80, 0.20}
 local RED    = {0.85, 0.20, 0.20}
 function ns.NeedColor(value)
+    value = ns.Clamp(value, 0, 100)
     if value >= 50 then
         return ns.LerpColor(YELLOW, GREEN, (value - 50) / 50)
     else

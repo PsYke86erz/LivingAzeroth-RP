@@ -11,13 +11,14 @@
 
 local ADDON, ns = ...
 
-local TYPES = { "MANA", "ALKOHOL", "KOFFEIN", "ZUCKER" }
+local TYPES = { "MANA", "ALKOHOL", "KOFFEIN", "ZUCKER", "ALCHEMY" }
 
 local LABELS = {
     MANA    = ns.L.DEP_MANA,
     ALKOHOL = ns.L.DEP_ALKOHOL,
     KOFFEIN = ns.L.DEP_KOFFEIN,
     ZUCKER  = ns.L.DEP_ZUCKER,
+    ALCHEMY = ns.L.DEP_ALCHEMY,
 }
 
 -- erste spürbare Sucht-Meldung pro Typ (nur einmal)
@@ -26,6 +27,7 @@ local ANNOUNCE = {
     ALKOHOL = ns.L.DEPA_ALKOHOL,
     KOFFEIN = ns.L.DEPA_KOFFEIN,
     ZUCKER  = ns.L.DEPA_ZUCKER,
+    ALCHEMY = ns.L.DEPA_ALCHEMY,
 }
 
 local function ensure()
@@ -46,12 +48,18 @@ function ns:OnConsumeDependency(data)
     if data.dep and LABELS[data.dep] then
         local t = data.dep
         e[t] = e[t] + 1                      -- Gewöhnung steigt
-        if e[t] >= c.depThreshold and math.random() < c.depChance then
+        if t == "ALKOHOL" and ns.BumpTrait then ns:BumpTrait("booze") end
+        if t == "ZUCKER"  and ns.BumpTrait then ns:BumpTrait("sweets") end
+        -- Komfortverhalten (Konzept): bei niedriger Moral greift man eher
+        -- zu Alkohol, Süßem und Koffein - die Sucht schlägt leichter an.
+        local chance = c.depChance * ((ns.DepChanceFactor and ns:DepChanceFactor()) or 1)
+        if e[t] >= c.depThreshold and math.random() < chance then
             local before = d[t]
             d[t] = ns.Clamp(d[t] + c.depBuild, 0, 100)
             if before < 1 and d[t] >= 1 and ANNOUNCE[t] then
                 ns.Print(ANNOUNCE[t])         -- erste spürbare Sucht
                 if ns.LogEvent then ns:LogEvent(ns.L.EV_DEPENDENCY:format(LABELS[t])) end
+                if ns.NarrativeEvent then ns:NarrativeEvent("DEP_START", {}) end
             end
         end
     elseif data.cleanse then

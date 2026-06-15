@@ -57,6 +57,20 @@ local FOOD_WORDS = {
     "meal","feast","fruit","apple","banana","nut","mushroom","grain","snack","drumstick",
 }
 
+-- SPEISENGRÖSSE (Konzept: "ein voller Teller hält mehr und länger als
+-- ein Stück Banane oder Brot"). Snacks sättigen weniger und kürzer,
+-- deftige Mahlzeiten stärker und länger (mehr Magenfüllung = hält an).
+local SNACK_WORDS = {
+    "banane","banana","apfel","apple","beere","berry","nuss","nut","keks","cookie",
+    "bonbon","candy","stück","slice","pilz","mushroom","ei ","egg","käse","cheese",
+    "brot","bread","brötchen","semmel","happen","bissen","snack","trockenobst",
+}
+local HEARTY_WORDS = {
+    "braten","roast","eintopf","stew","festmahl","feast","festtag","mahl","meal",
+    "ration","steak","keule","drumstick","auflauf","casserole","suppe","soup",
+    "kloß","klöße","klösse","dumpling","füllung","stuffing","teller","platte","platter",
+}
+
 local function matchAny(name, list)
     if not name then return false end
     for _, w in ipairs(list) do if name:find(w, 1, true) then return true end end
@@ -127,12 +141,28 @@ function ns:GetConsumable(itemID)
     if not name then return nil end
     local lname = name:lower()
 
+    -- OFFIZIELLE ITEM-DB (v0.19): 4000+ Verbrauchsgüter aus Era+TBC mit
+    -- verlässlicher Klassifizierung (Blizzard Game-Data-API). Schlägt die DB
+    -- an, gewinnt sie gegen Tooltip-Scan und Namens-Heuristik.
+    local dbi = ns.ItemDBInfo and ns:ItemDBInfo(itemID)
+    if dbi then
+        classID = 0
+        -- Die API klassifiziert viele Era-Items als Subclass 0 - der Client
+        -- weiß es dort besser (z.B. Tränke). Nur eindeutige Werte übernehmen.
+        if dbi.sub and dbi.sub > 0 then subclassID = dbi.sub end
+        reqLevel = (reqLevel and reqLevel > 0) and reqLevel or dbi.reqLevel
+        quality = quality or dbi.quality
+    end
+
     -- 1) Essen/Trinken bestimmen (Tooltip first, dann vorsichtige Heuristik)
     local scanned = scanKind(itemID)
     local kind
-    if scanned then
+    if dbi and dbi.sub == 5 then
+        kind = dbi.drink and "drink" or "food"
+    elseif scanned then
         kind = scanned
-    elseif matchAny(lname, ALCOHOL) or matchAny(lname, CAFFEINE) or looksDrink(lname) then
+    elseif (dbi and (dbi.alcohol or dbi.caffeine or dbi.drink))
+           or matchAny(lname, ALCOHOL) or matchAny(lname, CAFFEINE) or looksDrink(lname) then
         kind = "drink"
     else
         kind = "food"   -- Default bei Unklarheit: Essen
@@ -140,7 +170,11 @@ function ns:GetConsumable(itemID)
 
     -- 2) Akzeptanz
     local accept = false
-    if scanned then
+    if dbi and (dbi.sub == 5
+        or ((dbi.sub == 0 or dbi.sub == 8)
+            and (dbi.drink or dbi.snack or dbi.hearty or dbi.feast or dbi.sweet))) then
+        accept = true   -- DB sagt: das ist Speis & Trank (inkl. Event-/Questkost)
+    elseif scanned then
         accept = true
     elseif classID == 0 and subclassID == 5 then
         accept = true
@@ -148,23 +182,95 @@ function ns:GetConsumable(itemID)
            and (kind == "drink" or matchAny(lname, FOOD_WORDS)) then
         accept = true
     end
-    if not accept then return nil end
+    if not accept then
+        -- Tränke / Elixiere / Fläschchen (Alchemie): eigener RP-Pfad, KEINE Sättigung.
+        if classID == 0 and (subclassID == 1 or subclassID == 2 or subclassID == 3) then
+            local p = { kind = "potion", stomach = (subclassID == 3) and 3 or 4 }
+            -- Heilung / Erleichterung
+            if lname:find("heiltrank",1,true) or lname:find("healing",1,true) or lname:find("heilung",1,true)
+               or lname:find("verband",1,true) or lname:find("rejuv",1,true) or lname:find("wiederherstellung",1,true) then
+                p.moraleBonus = (p.moraleBonus or 0) + 3
+            end
+            -- Geistige Klarheit / Wachheit
+            if lname:find("manatrank",1,true) or lname:find("mana potion",1,true) or lname:find("klarheit",1,true)
+               or lname:find("intellekt",1,true) or lname:find("intellect",1,true) or lname:find("wachsamkeit",1,true) then
+                p.fatigueBonus = (p.fatigueBonus or 0) + 6
+            end
+            -- Wärme / Kälteresistenz
+            if lname:find("feuerschutz",1,true) or lname:find("fire protection",1,true)
+               or lname:find("frostschutz",1,true) or lname:find("frost protection",1,true)
+               or lname:find("widerstand",1,true) or lname:find("protection",1,true) or lname:find("resistance",1,true) then
+                p.warmth = true
+            end
+            -- Mut / Stärke / Heldentum -> Stimmung
+            if lname:find("stärke",1,true) or lname:find("strength",1,true) or lname:find("riesen",1,true)
+               or lname:find("kraft",1,true) or lname:find("mut",1,true) or lname:find("courage",1,true)
+               or lname:find("helden",1,true) or lname:find("heroism",1,true) or lname:find("macht",1,true)
+               or lname:find("power",1,true) or lname:find("tollkühn",1,true) or lname:find("rage",1,true) then
+                p.moraleBonus = (p.moraleBonus or 0) + 2
+            end
+            -- Ruhe / Beruhigung -> Stress runter
+            if lname:find("beruhigung",1,true) or lname:find("calming",1,true) or lname:find("ruhe",1,true)
+               or lname:find("gelassenheit",1,true) or lname:find("freier wille",1,true) or lname:find("free action",1,true) then
+                p.stressRelief = (p.stressRelief or 0) + 12
+            end
+            -- Kuren
+            if lname:find("hustenelixier",1,true) or lname:find("cough",1,true) then p.curesCold = true end
+            if lname:find("fiebersenker",1,true) or lname:find("fever",1,true) then p.curesFever = true end
+            if lname:find("verdauung",1,true) or lname:find("digest",1,true) or lname:find("magen",1,true)
+               or lname:find("antidot",1,true) or lname:find("gegengift",1,true) or lname:find("reinigung",1,true)
+               or lname:find("cleansing",1,true) then p.curesGut = true end
+            -- Elixiere/Fläschchen: leichte Euphorie + alchemistische Gewöhnung
+            if subclassID == 2 or subclassID == 3
+               or lname:find("elixier",1,true) or lname:find("elixir",1,true)
+               or lname:find("fläschchen",1,true) or lname:find("flask",1,true) then
+                p.moraleBonus = (p.moraleBonus or 0) + 2
+                p.dep = "ALCHEMY"
+            end
+            -- DEFAULT: jeder sonst wirkungslose Trank wirkt wenigstens leicht belebend.
+            if not (p.moraleBonus or p.fatigueBonus or p.warmth or p.stressRelief
+                    or p.curesCold or p.curesFever or p.curesGut) then
+                p.moraleBonus = 1
+            end
+            self._consumableCache[itemID] = p
+            return p
+        end
+        return nil
+    end
 
     local need = deriveNeed(reqLevel, iLevel)
+    local fill = need * (kind == "drink" and 0.4 or 0.5)
+
+    -- Speisengröße: Snack < normale Mahlzeit < voller Teller (DB-Flags zuerst).
+    local isHearty = (dbi and (dbi.hearty or dbi.feast)) or matchAny(lname, HEARTY_WORDS)
+    local isSnack  = (dbi and dbi.snack) or matchAny(lname, SNACK_WORDS)
+    local isSweet  = (dbi and dbi.sweet) or matchAny(lname, SWEET)
+    if kind == "food" then
+        if isHearty then
+            need = need * 1.25          -- macht satter ...
+            fill = fill * 1.6           -- ... und hält deutlich länger an
+        elseif isSnack then
+            need = need * 0.65          -- ein Happen ...
+            fill = fill * 0.5           -- ... der schnell wieder verdaut ist
+        end
+        -- Süßes schmeckt, sättigt aber schlecht (und setzt an, s. LA_Weight).
+        if isSweet then need = need * 0.85 end
+    end
+
     local result = {
         kind = kind,
-        need = need,
-        fill = ns.Round(need * (kind == "drink" and 0.4 or 0.5)),
+        need = ns.Round(math.min(need, 95)),
+        fill = ns.Round(math.min(fill, 95)),
     }
 
     -- 3) Sucht-Typ + Sondereffekte (nur echte Laster)
     if matchAny(lname, ARCANE) then
         result.dep = "MANA"
-    elseif matchAny(lname, ALCOHOL) then
+    elseif (dbi and dbi.alcohol) or matchAny(lname, ALCOHOL) then
         result.dep = "ALKOHOL"; result.moraleBonus = 5; result.buffKey = "beschwipst"
-    elseif matchAny(lname, CAFFEINE) then
+    elseif (dbi and dbi.caffeine) or matchAny(lname, CAFFEINE) then
         result.dep = "KOFFEIN"; result.fatigueBonus = 18; result.buffKey = "hellwach"
-    elseif matchAny(lname, SWEET) then
+    elseif isSweet then
         result.dep = "ZUCKER"
     else
         result.cleanse = true   -- normale Kost: macht nicht süchtig, lindert sogar
@@ -174,6 +280,26 @@ function ns:GetConsumable(itemID)
     if kind == "food" and quality and quality >= 3 then
         result.buff = true
         result.buffKey = result.buffKey or "gestaerkt"
+    end
+
+    -- RP-Speise-Effekte (Kochkunst): Pflege gegen Krankheiten / Stress / Moral.
+    if lname:find("suppe", 1, true) or lname:find("soup", 1, true) then
+        result.curesCold = true; result.hot = true
+    end
+    if lname:find("kräuter", 1, true) or lname:find("herbal", 1, true) then
+        result.curesGut = true; result.stressRelief = 8
+    end
+    if lname:find("tee", 1, true) or lname:find("tea", 1, true)
+       or lname:find("kaffee", 1, true) or lname:find("coffee", 1, true) then
+        result.hot = true
+    end
+    if lname:find("riegel", 1, true) or lname:find("energy", 1, true)
+       or lname:find("jerky", 1, true) or lname:find("trockenfleisch", 1, true) then
+        result.fill = (result.fill or 0) + 10   -- hält länger satt
+    end
+    if (dbi and dbi.feast) or lname:find("festmahl", 1, true) or lname:find("feast", 1, true) or lname:find("festtag", 1, true) then
+        result.moraleBonus = (result.moraleBonus or 0) + 6
+        result.feast = true   -- ein Festmahl ist dem Tagebuch eine Zeile wert
     end
 
     self._consumableCache[itemID] = result

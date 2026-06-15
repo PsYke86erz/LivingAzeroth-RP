@@ -10,6 +10,49 @@ f:RegisterEvent("PLAYER_LOGIN")
 f:RegisterEvent("PLAYER_LOGOUT")
 f:RegisterEvent("CHAT_MSG_ADDON")
 f:RegisterEvent("PLAYER_LEVEL_UP")
+f:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+f:RegisterEvent("CHAT_MSG_LOOT")
+f:RegisterEvent("MERCHANT_SHOW")
+f:RegisterEvent("DUEL_FINISHED")
+
+-- Loot-Muster aus Blizzards Globalstrings bauen (lokalisierungssicher).
+local function lootPattern(g)
+    if not g then return nil end
+    return "^" .. g:gsub("%%d", "%%d+"):gsub("%%s", "(.+)")
+end
+local PAT_SELF  = { lootPattern(LOOT_ITEM_SELF_MULTIPLE), lootPattern(LOOT_ITEM_SELF) }
+local PAT_OTHER = { lootPattern(LOOT_ITEM_MULTIPLE),      lootPattern(LOOT_ITEM) }
+
+local function onLoot(msg)
+    if not msg or not ns.state then return end
+    local who, link
+    for _, p in ipairs(PAT_SELF) do
+        if p then link = msg:match(p); if link then break end end
+    end
+    if not link then
+        for _, p in ipairs(PAT_OTHER) do
+            if p then who, link = msg:match(p); if link then break end end
+        end
+        if not link then return end
+    end
+    -- Qualität bestimmen: ab cfg.lootMinQuality (blau) ist es ein Highlight.
+    local _, _, q = GetItemInfo(link)
+    if not q or q < (ns.cfg.lootMinQuality or 3) then return end
+    local short = who and (who:match("^[^-]+") or who) or nil
+    local data = { item = link, name = short, quality = q }
+    if ns.BumpTrait then ns:BumpTrait("lootseen") end
+    -- Schatzjäger: das Funkeln allein hebt die Laune.
+    if ns.HasTrait and ns:HasTrait("TREASUREHUNTER") then
+        ns.state.morale = ns.Clamp(ns.state.morale + 2, -100, 100)
+    end
+    if ns._run then
+        -- Im Dungeon: Beute wird Teil der EINEN Lauf-Erzählung.
+        local lootList = ns._run.loot
+        if #lootList < 3 then lootList[#lootList + 1] = data end
+    elseif ns.NarrativeEvent then
+        ns:NarrativeEvent(short and "LOOT_OTHER" or "LOOT_MINE", data)
+    end
+end
 
 ----------------------------------------------------------------------
 -- ITEM-USE-ERKENNUNG
@@ -73,10 +116,14 @@ f:SetScript("OnEvent", function(self, event, arg1, arg2, arg3, arg4)
 
     elseif event == "PLAYER_LOGIN" then
         -- Offline-Decay nachholen, dann UI bauen & Ticks starten.
+        local offH = (time() - (ns.state.lastUpdate or time())) / 3600
         ns:ApplyOfflineDecay()
+        if ns.MaybeDream then ns:MaybeDream(offH) end
 
         ns:BuildHUD()
-        ns:BuildMinimapButton()
+        -- LA-Hauptbutton entfernt: Werte erscheinen jetzt nur beim Hovern übers HUD.
+        if ns.BuildBestiaryMinimapButton then ns:BuildBestiaryMinimapButton() end
+        if ns.BuildDiaryMinimapButton    then ns:BuildDiaryMinimapButton()    end
         ns:ApplyHUDLayout()
         ns:RefreshNeedsUI()
 
@@ -93,6 +140,9 @@ f:SetScript("OnEvent", function(self, event, arg1, arg2, arg3, arg4)
 
         ns.Print(("v%s geladen. |cffaaaaaa/la|r für Einstellungen."):format(ns.version))
 
+        if ns.MaybeShowSetup then ns:MaybeShowSetup() end
+        if ns.MaybeShowUpdate then ns:MaybeShowUpdate() end
+
     elseif event == "PLAYER_LOGOUT" then
         -- Zeitstempel sichern für Offline-Decay beim nächsten Login.
         if ns.state then ns.state.lastUpdate = time() end
@@ -103,8 +153,54 @@ f:SetScript("OnEvent", function(self, event, arg1, arg2, arg3, arg4)
 
     elseif event == "PLAYER_LEVEL_UP" then
         if ns.state then
-            ns.state.morale = ns.Clamp(ns.state.morale + ns.cfg.moralLevelUp, 0, 100)
+            ns.state.morale = ns.Clamp(ns.state.morale + ns.cfg.moralLevelUp, -100, 100)
             ns.Print("Ein neuer Rang erreicht - das hebt die Stimmung. (+Moral)")
+            if ns.NarrativeEvent then
+                local lvl = tonumber(arg1) or 0
+                local kind = (lvl % 10 == 0 and lvl >= 10) and "MILESTONE" or "LEVEL_UP"
+                ns:NarrativeEvent(kind, { level = lvl })
+            end
+        end
+
+    elseif event == "CHAT_MSG_LOOT" then
+        onLoot(arg1)
+
+    elseif event == "MERCHANT_SHOW" then
+        if ns.BumpTrait then ns:BumpTrait("merchants") end
+        -- Feilscher genießen schon den Gang zum Händler.
+        if ns.HasTrait and ns:HasTrait("HAGGLER") and ns.Ready("trait_haggle", 600) then
+            ns.state.morale = ns.Clamp(ns.state.morale + 1, -100, 100)
+        end
+
+    elseif event == "DUEL_FINISHED" then
+        if ns.BumpTrait then ns:BumpTrait("duels") end
+        if ns.HasTrait and ns:HasTrait("DUELIST") then
+            ns.state.morale = ns.Clamp(ns.state.morale + 1, -100, 100)
+        end
+
+    elseif event == "ZONE_CHANGED_NEW_AREA" then
+        -- Neue Gebiete entdecken hebt die Moral (Konzept) und ist dem
+        -- Tagebuch eine Zeile wert - aber nur beim ALLERERSTEN Besuch.
+        if ns.state then
+            local zone = (GetRealZoneText and GetRealZoneText()) or ""
+            if zone ~= "" then
+                ns.state.visitedZones = ns.state.visitedZones or {}
+                if not ns.state.visitedZones[zone] then
+                    -- Die ALLERERSTE registrierte Zone wird nie gefeiert -
+                    -- das fängt neue Charaktere UND Bestandscharaktere ab,
+                    -- die aus 0.17 ohne Zonenliste kommen.
+                    local hadAny = next(ns.state.visitedZones) ~= nil
+                    ns.state.visitedZones[zone] = true
+                    if hadAny then
+                        local disc = ns.cfg.moraleZoneDiscover or 3
+                        -- Weltenbummler: jede neue Karte ist ein Fest.
+                        if ns.HasTrait and ns:HasTrait("GLOBETROTTER") then disc = disc + 2 end
+                        ns.state.morale = ns.Clamp(ns.state.morale + disc, -100, 100)
+                        if ns.BumpTrait then ns:BumpTrait("explore") end
+                        if ns.NarrativeEvent then ns:NarrativeEvent("TRAVEL_NEW", { zone = zone }) end
+                    end
+                end
+            end
         end
     end
 end)
